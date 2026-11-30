@@ -130,7 +130,6 @@ func GetFiles(view *View, exts []string, rootDir string) ([]string, error) {
 			files = append(files, f)
 		}
 	}
-	slices.Sort(files)
 	utils.Sugar.Debugf("Files: %v", files)
 	return files, nil
 }
