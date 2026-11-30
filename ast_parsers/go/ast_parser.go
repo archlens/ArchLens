@@ -1,0 +1,1 @@
+../../parsers/ast_parsers/go/ast_parser.go.txt
