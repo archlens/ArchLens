@@ -42,7 +42,7 @@ to quickly create a Cobra application.`,
 			return runWatch(cmd.Context(), proj, view, port, full)
 		}
 
-		exporter, err := newExporter(format)
+		exporter, err := newExporter(proj.cfg, format)
 		if err != nil {
 			return err
 		}

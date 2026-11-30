@@ -37,7 +37,9 @@ const (
 	stateDeleted = "DELETED"
 )
 
-type Exporter struct{}
+type Exporter struct{
+	rootFolder string
+}
 
 type document struct {
 	Title    string        `json:"title"`
@@ -70,6 +72,10 @@ type fileRef struct {
 	Path string `json:"path"`
 }
 
+func NewExporter(rootFolder string) *Exporter {
+	return &Exporter{rootFolder: rootFolder}
+}
+
 func (e Exporter) Extension() string {
 	return ".json"
 }
@@ -92,7 +98,7 @@ func (e Exporter) ExportGraph(g *graph.Graph, title, rootName string) []byte {
 			FromPackage: ed.From,
 			ToPackage:   ed.To,
 			Label:       strconv.FormatUint(uint64(ed.Count), 10),
-			Relations:   relations(ed.Files),
+			Relations:   relations(ed.Files, e.rootFolder),
 		})
 	}
 	return marshal(doc)
@@ -100,17 +106,15 @@ func (e Exporter) ExportGraph(g *graph.Graph, title, rootName string) []byte {
 
 // relations converts an edge's file links to JSON. The links come sorted from
 // graph.Edges, and the result is never nil so it encodes as [] rather than null.
-func relations(links []graph.FileLink) []relation {
+func relations(links []graph.FileLink, rootFolder string) []relation {
 	out := make([]relation, 0, len(links))
+	rootAbs, err := filepath.Abs(rootFolder)
+	if err != nil {
+		utils.Sugar.Errorf("Failed conversion of abs path of rootFolder: ", err.Error())
+	}
 	for _, l := range links {
-		absFromFile, err := filepath.Abs(l.FromFile)
-		if err != nil {
-			utils.Sugar.Errorf("Failed conversion of abs path of fromFile: ", err.Error())
-		}
-		absToFile, err := filepath.Abs(l.ToFile)
-		if err != nil {
-			utils.Sugar.Errorf("Failed conversion of abs path of toFile: ", err.Error())
-		}
+		absFromFile := filepath.Join(rootAbs, l.FromFile)
+		absToFile := filepath.Join(rootAbs, l.ToFile)
 		out = append(out, relation{
 			FromFile: fileRef{Name: path.Base(l.FromFile), Path: absFromFile},
 			ToFile:   fileRef{Name: path.Base(l.ToFile), Path: absToFile},

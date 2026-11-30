@@ -24,14 +24,14 @@ type project struct {
 const formatHelp = "Set the output format for archlens [mermaid|mermaid-md|json|html]"
 
 // newExporter maps a --format value to an exporter. Shared by render and render-diff.
-func newExporter(format string) (export.Exporter, error) {
+func newExporter(cfg *input.Input, format string) (export.Exporter, error) {
 	switch format {
 	case "mermaid":
 		return mermaid.NewExporter(false), nil
 	case "mermaid-md":
 		return mermaid.NewExporter(true), nil
 	case "json":
-		return json.Exporter{}, nil
+		return json.NewExporter(cfg.RootFolder), nil
 	case "html":
 		return html.Exporter{Inner: mermaid.NewExporter(false)}, nil
 	default:

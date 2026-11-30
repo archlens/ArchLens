@@ -41,12 +41,12 @@ tree is never touched. No cache is read or written.`,
 		format, _ := cmd.Flags().GetString("format")
 		noCache, _ := cmd.Flags().GetBool("no-cache")
 
-		exporter, err := newExporter(format)
+		proj, err := loadProject(configPath)
 		if err != nil {
 			return err
 		}
 
-		proj, err := loadProject(configPath)
+		exporter, err := newExporter(proj.cfg, format)
 		if err != nil {
 			return err
 		}
