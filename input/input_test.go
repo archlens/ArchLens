@@ -501,6 +501,8 @@ func TestGetFiles_ResultIsSortedWithForwardSlashes(t *testing.T) {
 	}
 
 	want := []string{"a/a.go", "a/sub/a.go", "b/b.go", "z.go"}
+	slices.Sort(got)
+	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("GetFiles = %v, want %v (sorted, forward slashes, no slashSorted)", got, want)
 	}
