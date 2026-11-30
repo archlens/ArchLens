@@ -28,15 +28,22 @@ The imported file (`file` of each dependency):
   * Dependencies are unique by (package, file): two different files of one
     package are two entries, the same file imported twice is one.
 
-Resolution follows Python's own lookup rules:
-  * absolute imports are searched in the directory of the parsed file (Python
-    puts a script's own directory on sys.path), the project root, and
-    <root>/src if it exists;
-  * relative imports are resolved against the location of the parsed file;
-  * regular modules/packages win over bare directories (namespace packages),
-    and bare directories never shadow a standard library module;
-  * `from pkg import name` checks whether `pkg.name` is a module first and
-    falls back to `pkg`;
+Resolution:
+  * absolute imports are searched in the directory of the parsed file, the
+    root, the root's parent, every directory between the parsed file and the
+    root, and <root>/src if it exists;
+  * the longest dotted name wins: the full name is tried in every search
+    directory before leading parts are dropped, so `import frigate.util`
+    finds <root>/util when the root is itself the `frigate` package, and a
+    file or directory with the same last name next to the parsed file can't
+    shadow the real module;
+  * relative imports are resolved exactly against the location of the parsed
+    file (no leading parts are dropped);
+  * in each search directory a regular module or package is tried first, then
+    a bare directory (namespace package); bare directories never shadow a
+    standard library module;
+  * `from pkg import name` looks for the module `name` inside the package
+    `pkg` resolved to, and falls back to `pkg` itself;
   * paths are resolved through symlinks before the "inside the root" check.
 
 All static imports count, wherever they appear in the file (inside functions,
@@ -45,7 +52,7 @@ are ignored. Dependencies are listed in the order first found, without
 duplicates. Errors go to stderr with a non-zero exit code.
 
 Usage:
-    python archlens_parser.py path/to/file.py [-r path/to/project]
+    python ast_parser.py path/to/file.py [-r path/to/project]
 
 The file path is resolved against the working directory (not the root).
 Requires Python 3.10+ (sys.stdlib_module_names).
@@ -76,27 +83,56 @@ def package_name(target: Path, root: Path) -> str | None:
     return pkg_dir.relative_to(root).as_posix()
 
 
-def resolve_module(module: str, dirs: list[Path]) -> Path | None:
-    """Resolve a dotted module name to a file or directory, or None."""
-    parts = module.split(".") if module else []
+def resolve_module(module: str, dirs: list[Path], strip: bool = True) -> Path | None:
+    """Resolve a dotted module name to a file or directory, or None.
 
-    # 1. Regular modules and packages, in search order.
-    for base in dirs:
-        p = base.joinpath(*parts)
-        candidates = [p / "__init__.py"]
-        if parts:
-            candidates.insert(0, p.parent / f"{p.name}.py")
-        for c in candidates:
-            if c.is_file():
-                return c.resolve()
+    The longest dotted name wins: the full name is tried in every search
+    directory first, and only then are leading parts dropped (one more each
+    round), so `frigate.util.builtin` resolves to <root>/util/builtin.py when
+    the root is the `frigate` package itself. A stray file or directory next
+    to the parsed file can't shadow the real module, because the shortened
+    names are only reached when nothing longer matched.
 
-    # 2. Bare directories (namespace packages), never shadowing the stdlib.
-    if parts and parts[0] not in STDLIB:
+    With strip=False only the full name is tried (relative imports).
+    """
+    if not module:
+        return None
+
+    parts = module.split(".")
+    for start in range(len(parts) if strip else 1):
+        sub_parts = parts[start:]
         for base in dirs:
-            p = base.joinpath(*parts)
-            if p.is_dir():
+            p = base.joinpath(*sub_parts)
+
+            # Regular module, then package
+            for c in (p.parent / f"{p.name}.py", p / "__init__.py"):
+                if c.is_file():
+                    return c.resolve()
+
+            # Bare directory (namespace package), never shadowing the stdlib
+            if sub_parts[0] not in STDLIB and p.is_dir():
                 return p.resolve()
     return None
+
+
+def resolve_submodule(pkg: Path, name: str) -> Path | None:
+    """`from pkg import name`: the module `name` inside package `pkg`, or None.
+
+    `pkg` is what the package resolved to: its __init__.py or a bare
+    directory. Only that package's own directory is searched.
+    """
+    if pkg.is_dir():
+        pkg_dir = pkg
+    elif pkg.name == "__init__.py":
+        pkg_dir = pkg.parent
+    else:
+        return None  # a plain module has no submodules
+
+    for c in (pkg_dir / f"{name}.py", pkg_dir / name / "__init__.py"):
+        if c.is_file():
+            return c.resolve()
+    d = pkg_dir / name
+    return d.resolve() if d.is_dir() else None
 
 
 def resolve_import(name: str, dirs: list[Path]) -> Path | None:
@@ -115,9 +151,22 @@ class ImportCollector(ast.NodeVisitor):
     def __init__(self, root: Path, file_dir: Path):
         self.root = root
         self.file_dir = file_dir
-        dirs = [file_dir, root]
+
+        # root.parent catches imports that start with the root directory's own
+        # name, e.g. `frigate.util` when the root is .../frigate
+        dirs = [file_dir, root, root.parent]
+
+        # every directory from the file up to the root
+        curr = file_dir
+        while within(curr, root):
+            dirs.append(curr)
+            if curr == root:
+                break
+            curr = curr.parent
+
         if (root / "src").is_dir():
             dirs.append(root / "src")
+
         self.abs_dirs = list(dict.fromkeys(dirs))  # dedupe, keep order
         self.deps: dict[tuple[str, str], None] = {}  # insertion-ordered set
 
@@ -154,15 +203,17 @@ class ImportCollector(ast.NodeVisitor):
                 base_dir = base_dir.parent
             if not within(base_dir, self.root):
                 return  # relative import climbs out of the project
-            base, dirs = node.module or "", [base_dir]
+            base = node.module or ""
+            # relative imports are exact: no dropping of leading parts.
             # `from . import x`: the base is the directory itself
-            base_hit = resolve_module(base, dirs) if base else base_dir
+            base_hit = resolve_module(base, [base_dir], strip=False) if base else base_dir
 
         for alias in node.names:
-            # `from pkg import name`: module first, fall back to the enclosing module
+            # `from pkg import name`: the module `name` inside pkg if there is
+            # one, else the enclosing module
             sub = None
-            if alias.name != "*":
-                sub = resolve_module(f"{base}.{alias.name}" if base else alias.name, dirs)
+            if alias.name != "*" and base_hit is not None:
+                sub = resolve_submodule(base_hit, alias.name)
             self.add(sub or base_hit)
 
 

@@ -25,6 +25,7 @@ const parserDir = "ast_parser"
 // language describes how to set up one of the bundled parsers.
 type language struct {
 	runCommand string
+	files      []string
 	include    []string
 	exclude    []string
 	bundle     func(location string) error
@@ -33,21 +34,24 @@ type language struct {
 var languages = map[string]language{
 	"python": {
 		runCommand: "python3 " + path.Join(parserDir, "ast_parser.py"),
-		include:    []string{"**/*.py", "*.py"},
+		files: []string{"*.py"},
+		include:    []string{"."},
 		exclude: []string{"__pycache__", "**/__pycache__/**", "**/__init__.py", "__init__.py",
 			"venv", ".venv", "env", ".env", "virtualenv", "site-packages", "**/site-packages/**"},
 		bundle: parsers.BundlePython,
 	},
 	"go": {
 		runCommand: "go run " + path.Join(parserDir, "ast_parser.go"),
-		include:    []string{"**/*.go", "*.go"},
+		files: []string{"*.go"},
+		include:    []string{"."},
 		exclude: []string{"vendor", "**/vendor/**", "testdata", "**/testdata/**", "*.pb.go", "*.pb.gw.go",
 			"*_gen.go", "*.gen.go", "mock_*.go", "*_mock.go", "go.mod", "go.sum"},
 		bundle: parsers.BundleGo,
 	},
 	"java": {
 		runCommand: "java " + path.Join(parserDir, "AstParser.java"),
-		include:    []string{"**/*.java", "*.java"},
+		files: []string{"*.java"},
+		include:    []string{"."},
 		exclude: []string{"target", "build", "out", "bin", "classes",
 			".gradle", ".mvn", "generated", "generated-sources", "**/generated/**",
 			"**/generated-sources/**", "**/build/generated/**", "package-info.java", "**/package-info.java",
@@ -56,7 +60,8 @@ var languages = map[string]language{
 	},
 	"csharp": {
 		runCommand: path.Join(parserDir, "dist", csharpBinary()),
-		include:    []string{"**/*.cs", "*.cs"},
+		files: []string{"*.cs"},
+		include:    []string{"."},
 		exclude: []string{"bin", "obj", "packages", ".vs", ".git",
 			"generated", "**/generated/**", "Generated", "**/Generated/**"},
 		bundle: parsers.BundleCSharp,
@@ -77,8 +82,8 @@ func newTemplate() input.Input {
 		RootFolder: ".",
 		RunCommand: "",
 		Github: input.Github{
-			Url:    "https://github.com/archlens/ArchLens",
-			Branch: "master",
+			Url:    "https://github.com/OWNER/PROJECT",
+			Branch: "main",
 		},
 		SaveLocation: "./diagrams/",
 		Views: map[string]input.View{
@@ -199,6 +204,7 @@ func applyLanguage(cfg *input.Input, name, location string) error {
 	}
 
 	cfg.RunCommand = lang.runCommand
+	cfg.Files = lang.files
 	view := cfg.Views["completeView"]
 	view.Include, view.Exclude = lang.include, lang.exclude
 	cfg.Views["completeView"] = view
