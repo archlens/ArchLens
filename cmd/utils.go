@@ -98,8 +98,6 @@ func loadProject(configPath string) (*project, error) {
 func (p *project) graph(cache *caching.Cache, root, view string, files []string) *graph.Graph {
 	v := p.cfg.Views[view]
 	keep := func(dep string) bool { return v.Match(dep) }
-
-	// g := pipeline.Graph(files, root, keep)
 	g := pipeline.Graph(cache, files, root, keep)
 	if !v.MergeSubpackages() {
 		return g
