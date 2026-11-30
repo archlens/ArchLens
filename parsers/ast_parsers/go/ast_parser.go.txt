@@ -12,7 +12,8 @@ import (
 )
 
 // Dependency is one internal import. Go imports a whole package and the
-// parser does not trace which file is used, so File is the package path.
+// parser does not trace which file is used, so File is the package path
+// (the same string as Package), as for a Python namespace package.
 type Dependency struct {
 	Package string `json:"package"`
 	File    string `json:"file"`
@@ -21,6 +22,13 @@ type Dependency struct {
 type Output struct {
 	Package      string       `json:"package"`
 	Dependencies []Dependency `json:"dependencies"`
+}
+
+// module is a Go module found on the way up from the parsed file: the module
+// path from its go.mod and the directory that holds it.
+type module struct {
+	name string
+	dir  string
 }
 
 func main() {
@@ -80,8 +88,8 @@ func main() {
 	}
 
 	// Verify file resides inside root
-	relFileFromRoot, err := filepath.Rel(realRoot, realFile)
-	if err != nil || strings.HasPrefix(relFileFromRoot, "..") || relFileFromRoot == ".." {
+	relFileFromRoot, ok := relWithin(realRoot, realFile)
+	if !ok {
 		exitWithError("error: file is outside project root")
 	}
 
@@ -92,14 +100,16 @@ func main() {
 
 	// 3. Determine Package Path
 	fileDir := filepath.Dir(realFile)
-	relPkgDir, err := filepath.Rel(realRoot, fileDir)
-	if err != nil {
-		exitWithError(fmt.Sprintf("error deriving package path: %v", err))
+	relPkgDir, ok := relWithin(realRoot, fileDir)
+	if !ok {
+		exitWithError("error: file is outside project root")
 	}
 	currentPackage := normalizePackagePath(relPkgDir)
 
-	// 4. Read module name from go.mod if present
-	moduleName := getModuleName(realRoot)
+	// 4. Find the modules the file can import from: the go.mod files in the
+	// file's directory and every directory above it. The project root need not
+	// be the module root (it can be a subdirectory of the module).
+	mods := findModules(fileDir)
 
 	// 5. Parse AST
 	fset := token.NewFileSet()
@@ -116,9 +126,9 @@ func main() {
 		if imp.Path == nil {
 			continue
 		}
-		importPath := strings.Trim(imp.Path.Value, `"`)
+		importPath := strings.Trim(imp.Path.Value, "\"`")
 
-		targetPkg, isInternal := resolveGoImport(importPath, moduleName, fileDir, realRoot)
+		targetPkg, isInternal := resolveGoImport(importPath, mods, fileDir, realRoot)
 		if !isInternal {
 			continue
 		}
@@ -148,16 +158,19 @@ func main() {
 	}
 }
 
-func resolveGoImport(importPath, moduleName, fileDir, realRoot string) (string, bool) {
+// resolveGoImport maps an import path to the project package it points to.
+// The name always comes from the resolved directory, relative to the root,
+// never from the import text.
+func resolveGoImport(importPath string, mods []module, fileDir, realRoot string) (string, bool) {
 	var targetAbs string
 
-	if moduleName != "" && strings.HasPrefix(importPath, moduleName) {
-		// Module-absolute import (e.g., "github.com/org/repo/pkg/utils")
-		relFromModule := strings.TrimPrefix(importPath, moduleName)
-		relFromModule = strings.TrimPrefix(relFromModule, "/")
-		targetAbs = filepath.Join(realRoot, filepath.FromSlash(relFromModule))
+	if m, ok := matchModule(importPath, mods); ok {
+		// Module-absolute import (e.g., "github.com/org/repo/pkg/utils"),
+		// resolved from the directory of the module that owns the path.
+		rel := strings.TrimPrefix(strings.TrimPrefix(importPath, m.name), "/")
+		targetAbs = filepath.Join(m.dir, filepath.FromSlash(rel))
 	} else if strings.HasPrefix(importPath, "./") || strings.HasPrefix(importPath, "../") {
-		// Relative import (resolved relative to the file's directory)
+		// Relative import (resolved exactly, relative to the file's directory)
 		targetAbs = filepath.Join(fileDir, filepath.FromSlash(importPath))
 	} else {
 		// External standard library or third-party dependency
@@ -171,8 +184,8 @@ func resolveGoImport(importPath, moduleName, fileDir, realRoot string) (string, 
 	}
 
 	// Verify target is inside root
-	targetRelFromRoot, err := filepath.Rel(realRoot, realTarget)
-	if err != nil || strings.HasPrefix(targetRelFromRoot, "..") || targetRelFromRoot == ".." {
+	targetRelFromRoot, ok := relWithin(realRoot, realTarget)
+	if !ok {
 		return "", false
 	}
 
@@ -188,6 +201,48 @@ func resolveGoImport(importPath, moduleName, fileDir, realRoot string) (string, 
 	}
 
 	return normalizePackagePath(targetRelFromRoot), true
+}
+
+// matchModule returns the module that owns importPath: the import is the
+// module path itself or continues it after a "/". When several modules match
+// (a module nested in another), the longest module path wins.
+func matchModule(importPath string, mods []module) (module, bool) {
+	var best module
+	found := false
+	for _, m := range mods {
+		if importPath != m.name && !strings.HasPrefix(importPath, m.name+"/") {
+			continue
+		}
+		if !found || len(m.name) > len(best.name) {
+			best, found = m, true
+		}
+	}
+	return best, found
+}
+
+// findModules returns the modules whose go.mod is in dir or one of its parent
+// directories, nearest first.
+func findModules(dir string) []module {
+	var mods []module
+	for {
+		if name := readModuleName(filepath.Join(dir, "go.mod")); name != "" {
+			mods = append(mods, module{name: name, dir: dir})
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return mods
+		}
+		dir = parent
+	}
+}
+
+// relWithin returns p relative to root, with ok false if p is outside root.
+func relWithin(root, p string) (string, bool) {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
 }
 
 func normalizePackagePath(p string) string {
@@ -209,8 +264,9 @@ func isVendorOrThirdParty(relPath string) bool {
 	return false
 }
 
-func getModuleName(realRoot string) string {
-	goModPath := filepath.Join(realRoot, "go.mod")
+// readModuleName returns the module path declared in the go.mod at goModPath,
+// or "" if there is no such file or no module line.
+func readModuleName(goModPath string) string {
 	content, err := os.ReadFile(goModPath)
 	if err != nil {
 		return ""

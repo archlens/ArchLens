@@ -36,9 +36,14 @@ import java.util.stream.Stream;
  * (com.sun.source), so imports come from a real AST and syntax errors are
  * javac's. Only parsing is done (no attribution), so no classpath is needed.
  *
- * Imports are resolved the way a source path lookup would, first internal hit wins:
+ * Imports are resolved the way a source path lookup would. The longest type
+ * name wins (a nested type falls back to its enclosing type), and for one name
+ * the first internal hit wins, searching:
  *  1. the source root implied by the file's own package declaration
- *     (file directory minus the package path),
+ *     (file directory minus the package path). This may lie above the project
+ *     root: with the root set to a package folder such as src/main/java/com/foo,
+ *     the source root is src/main/java. Only files inside the root count as
+ *     internal, so what lies above it is never reported,
  *  2. for the file's directory and every ancestor up to the project root:
  *     the directory itself plus its src/main/java, src/test/java and src.
  *
@@ -248,7 +253,9 @@ public final class AstParser {
                     dir = dir.getParent();
                 }
             }
-            if (ok && dir != null && dir.startsWith(root)) out.add(dir);
+            // May be above the project root; internalPackage() later keeps only
+            // files inside the root.
+            if (ok && dir != null) out.add(dir);
         }
         // 2. the file's directory and every ancestor up to the root
         Path dir = fileDir;
