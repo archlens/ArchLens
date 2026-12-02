@@ -33,7 +33,8 @@ func newExporter(cfg *input.Input, format string) (export.Exporter, error) {
 	case "json":
 		return json.NewExporter(cfg.RootFolder), nil
 	case "html":
-		return html.Exporter{Inner: mermaid.NewExporter(false)}, nil
+		return html.NewExporter(mermaid.NewExporter(false), false), nil
+		//return html.Exporter{Inner: mermaid.NewExporter(false)}, nil
 	default:
 		return nil, fmt.Errorf("'%s' is not a valid export format", format)
 	}

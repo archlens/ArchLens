@@ -25,7 +25,8 @@ func runWatch(ctx context.Context, p *project, view string, port int, full bool)
 		return fmt.Errorf("unknown view %q (available: %v)", view, p.viewNames())
 	}
 
-	live := html.Exporter{Inner: mermaid.NewExporter(false), Live: true}
+	// live := html.Exporter{Inner: mermaid.NewExporter(false), Live: true}
+	live := html.NewExporter(mermaid.NewExporter(false), true)
 
 	build := func(full bool) ([]byte, error) {
 		viewFiles, err := p.refresh(full)
