@@ -40,6 +40,11 @@ The Archlens tool comes with an install script hosted on this repository. You ca
 curl -L -o install.sh https://github.com/archlens/ArchLensGo/raw/refs/heads/main/installer/install.sh && chmod +x install.sh && ./install.sh
 ```
 
+If you have `charm - gum` installed then you can use the prettified installer with
+```console
+curl -L -o install.sh https://github.com/archlens/ArchLensGo/raw/refs/heads/main/installer/gum_install.sh && chmod +x install.sh && ./install.sh
+```
+
 ### Go Install
 
 ArchLens is hosted as a package on [https://pkg.go.dev/](https://pkg.go.dev/) meaning you can use go install to install the tool as a binary. Please keep in mind that the go bin folder is usually not auto included in `$PATH` so you might need to add that folder to your path env variable.
